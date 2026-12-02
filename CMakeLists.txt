@@ -30,6 +30,7 @@ set(SOURCES
   src/vita/webdav.c
   src/vita/smb.c
   src/vita/ime.c
+  src/vita/elf_pad.c
   src/vita/main.c
 )
 
