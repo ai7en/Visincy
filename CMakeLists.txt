@@ -20,7 +20,7 @@ option(VITASYNC_SMB "Build SMB share support (needs libsmb2)" ON)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_EXTENSIONS ON)       # gnu11: GCC 15 defaults to gnu23 otherwise
 set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -Wall -Wextra -O2 -pthread -Wno-format-truncation")
-set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -Wl,-q -Wl,-N")
+set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -Wl,-q")
 
 set(SOURCES
   src/core/vs_util.c
