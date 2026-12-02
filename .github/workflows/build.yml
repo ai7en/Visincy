@@ -17,6 +17,10 @@ jobs:
     container: vitasdk/vitasdk:latest   # VitaSDK + vita2d, curl, mbedtls, libsmb2 preinstalled
     steps:
       - uses: actions/checkout@v4
+      - name: Find stub providing sceSharedFb*
+        run: |
+          export VITASDK=${VITASDK:-/usr/local/vitasdk}; export PATH=$VITASDK/bin:$PATH
+          for f in $VITASDK/arm-vita-eabi/lib/*.a; do arm-vita-eabi-nm "$f" 2>/dev/null | grep -q -E " [TW] (sceSharedFbBegin|sceAppMgrGetBudgetInfo)$" && echo "FOUND: $f"; done; true
       - name: Build
         run: |
           export VITASDK=${VITASDK:-/usr/local/vitasdk}
