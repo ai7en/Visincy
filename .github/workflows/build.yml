@@ -17,6 +17,11 @@ jobs:
     container: vitasdk/vitasdk:latest   # Docker Hub image with VitaSDK preinstalled
     steps:
       - uses: actions/checkout@v4
+      - name: Debug package names
+        run: |
+          export VITASDK=${VITASDK:-/usr/local/vitasdk}; export PATH=$VITASDK/bin:$PATH
+          vdpm -Ss vita2d || true; vdpm -Ss smb || true; vdpm -Ss libvita || true
+          vdpm -Ss freetype || true; vdpm -Ss jpeg || true; vdpm -Ss pgf || true
       - name: Install Vita libraries and build
         run: |
           export VITASDK=${VITASDK:-/usr/local/vitasdk}
