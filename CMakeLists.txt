@@ -43,7 +43,7 @@ set(LIBS
   SceDisplay_stub SceGxm_stub SceCtrl_stub SceTouch_stub
   SceCommonDialog_stub SceIme_stub
   ScePgf_stub ScePvf_stub
-  SceLibKernel_stub SceThreadmgr_stub SceSysmem_stub SceKernelThreadMgr_stub
+  SceLibKernel_stub SceSysmem_stub
 )
 
 if(VITASYNC_SMB)
