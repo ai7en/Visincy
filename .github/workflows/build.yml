@@ -14,24 +14,14 @@ jobs:
   vpk:
     runs-on: ubuntu-latest
     needs: core-tests
-    container: vitasdk/vitasdk:latest   # Docker Hub image with VitaSDK preinstalled
+    container: vitasdk/vitasdk:latest   # VitaSDK + vita2d, curl, mbedtls, libsmb2 preinstalled
     steps:
       - uses: actions/checkout@v4
-      - name: Debug SDK contents
-        run: |
-          export VITASDK=${VITASDK:-/usr/local/vitasdk}; export PATH=$VITASDK/bin:$PATH
-          echo "VITASDK=$VITASDK"; type vdpm; vdpm -h 2>&1 | head -20 || true
-          ls $VITASDK/arm-vita-eabi/include | grep -iE "vita2d|smb|curl|mbed|png" || true
-          ls $VITASDK/arm-vita-eabi/lib | grep -iE "vita2d|smb|curl|mbed|png|freetype|SceIme|ScePgf|SceCommonDialog" || true
-          pacman -Ss "vita2d|smb2" 2>&1 | head -10 || true
-          ls $VITASDK/bin | head -40
-      - name: Install Vita libraries and build
+      - name: Build
         run: |
           export VITASDK=${VITASDK:-/usr/local/vitasdk}
           export PATH=$VITASDK/bin:$PATH
-          vdpm vita2d curl mbedtls libpng libjpeg-turbo freetype zlib
-          SMB=ON; vdpm libsmb2 || SMB=OFF   # build without SMB if the package is missing
-          cmake -S . -B build -DVITASYNC_SMB=$SMB
+          cmake -S . -B build -DVITASYNC_SMB=ON
           cmake --build build -j"$(nproc)"
       - uses: actions/upload-artifact@v4
         with:
