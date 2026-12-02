@@ -41,7 +41,7 @@ set(LIBS
   freetype png jpeg m c
   SceNet_stub SceNetCtl_stub SceSysmodule_stub
   SceDisplay_stub SceGxm_stub SceCtrl_stub SceTouch_stub
-  SceCommonDialog_stub SceIme_stub SceSharedFb_stub SceAppMgr_stub
+  SceCommonDialog_stub SceIme_stub SceAppMgr_stub
   ScePgf_stub ScePvf_stub
   SceLibKernel_stub SceSysmem_stub
 )
