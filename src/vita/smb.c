@@ -11,8 +11,9 @@
 #ifdef VITASYNC_WITH_SMB
 
 #include <fcntl.h>
+#include <stdint.h>
+#include <smb2/smb2.h>      /* must come before libsmb2.h (SMB2_GUID_SIZE, smb2_lease_key) */
 #include <smb2/libsmb2.h>
-#include <smb2/smb2.h>
 
 #define IOBUF (128 * 1024)
 
