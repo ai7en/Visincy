@@ -23,6 +23,12 @@ jobs:
           export PATH=$VITASDK/bin:$PATH
           cmake -S . -B build -DVITASYNC_SMB=ON
           cmake --build build -j"$(nproc)"
+      - name: Diagnose ELF
+        if: failure()
+        run: |
+          export VITASDK=${VITASDK:-/usr/local/vitasdk}; export PATH=$VITASDK/bin:$PATH
+          arm-vita-eabi-readelf -lSW build/Visincy | head -60
+          grep -n "CMAKE_C_FLAGS\|LINKER_FLAGS" $VITASDK/share/vita.toolchain.cmake | head
       - uses: actions/upload-artifact@v4
         with:
           name: Visincy.vpk
