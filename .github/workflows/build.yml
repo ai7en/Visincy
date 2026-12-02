@@ -1,0 +1,31 @@
+name: build-vpk
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  core-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: make -C tests test
+
+  vpk:
+    runs-on: ubuntu-latest
+    needs: core-tests
+    container: vitasdk/vitasdk:latest   # Docker Hub image with VitaSDK preinstalled
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Vita libraries and build
+        run: |
+          export VITASDK=${VITASDK:-/usr/local/vitasdk}
+          export PATH=$VITASDK/bin:$PATH
+          vdpm vita2d curl mbedtls libpng libjpeg-turbo freetype zlib
+          SMB=ON; vdpm libsmb2 || SMB=OFF   # build without SMB if the package is missing
+          cmake -S . -B build -DVITASYNC_SMB=$SMB
+          cmake --build build -j"$(nproc)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Visincy.vpk
+          path: build/Visincy.vpk
