@@ -69,6 +69,7 @@ static void test_config(void)
     vs_config_defaults(&c);
     CHECK(!strcmp(c.local_root, "ux0:Roms"));
     CHECK(!strcmp(c.cloud_root, "GameRoms"));
+    CHECK(c.font_size == 1);
 
     vs_config_local_dir(&c, "psx", out, sizeof out);
     CHECK(!strcmp(out, "ux0:Roms/psx"));
@@ -82,12 +83,14 @@ static void test_config(void)
     CHECK(vs_config_set_console_path(&c, "../evil", "x") == -1);
 
     c.backend = VS_BACKEND_SMB;
+    c.font_size = 3;
     snprintf(c.smb_url, sizeof c.smb_url, "smb://nas/roms");
     snprintf(c.dav_pass, sizeof c.dav_pass, "p=ss word");
     snprintf(cfgp, sizeof cfgp, "%s/cfg/config.ini", T);
     CHECK(vs_config_save(&c, cfgp) == 0);
     CHECK(vs_config_load(&d, cfgp) == 0);
     CHECK(d.backend == VS_BACKEND_SMB);
+    CHECK(d.font_size == 3);
     CHECK(!strcmp(d.smb_url, "smb://nas/roms"));
     CHECK(!strcmp(d.dav_pass, "p=ss word")); /* '=' and spaces in values survive */
     CHECK(!strcmp(vs_config_custom_path(&d, "psx"), "ux0:/data/RetroArch/roms/psx"));
@@ -97,6 +100,18 @@ static void test_config(void)
     CHECK(vs_config_save(&d, cfgp) == 0);
     CHECK(vs_config_load(&c, cfgp) == 0);
     CHECK(!strcmp(vs_config_custom_path(&c, "psx"), ""));
+
+    /* out-of-range font size is clamped */
+    {
+        FILE *f = fopen(cfgp, "w");
+        fputs("[general]\nfont_size=99\n", f);
+        fclose(f);
+        CHECK(vs_config_load(&c, cfgp) == 0 && c.font_size == 3);
+        f = fopen(cfgp, "w");
+        fputs("[general]\nfont_size=-4\n", f);
+        fclose(f);
+        CHECK(vs_config_load(&c, cfgp) == 0 && c.font_size == 0);
+    }
 
     CHECK(vs_config_load(&c, "/nonexistent/config.ini") == -1);
     CHECK(!strcmp(c.local_root, "ux0:Roms"));

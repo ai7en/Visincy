@@ -18,6 +18,7 @@ void vs_config_defaults(vs_config *c)
     set_str(c->local_root, sizeof c->local_root, VS_DEFAULT_LOCAL_ROOT);
     set_str(c->cloud_root, sizeof c->cloud_root, VS_DEFAULT_CLOUD_ROOT);
     c->backend = VS_BACKEND_WEBDAV;
+    c->font_size = 1;
 }
 
 int vs_console_name_ok(const char *name)
@@ -114,6 +115,10 @@ int vs_config_load(vs_config *c, const char *path)
                 set_str(c->cloud_root, sizeof c->cloud_root, v);
             else if (!strcmp(k, "backend"))
                 c->backend = !strcmp(v, "smb") ? VS_BACKEND_SMB : VS_BACKEND_WEBDAV;
+            else if (!strcmp(k, "font_size")) {
+                int f = atoi(v);
+                c->font_size = f < 0 ? 0 : (f > 3 ? 3 : f);
+            }
         } else if (strcmp(section, "webdav") == 0) {
             if (!strcmp(k, "url"))
                 set_str(c->dav_url, sizeof c->dav_url, v);
@@ -152,8 +157,8 @@ int vs_config_save(const vs_config *c, const char *path)
     if (!f)
         return -1;
 
-    fprintf(f, "[general]\nlocal_root=%s\ncloud_root=%s\nbackend=%s\n\n", c->local_root,
-            c->cloud_root, c->backend == VS_BACKEND_SMB ? "smb" : "webdav");
+    fprintf(f, "[general]\nlocal_root=%s\ncloud_root=%s\nbackend=%s\nfont_size=%d\n\n", c->local_root,
+            c->cloud_root, c->backend == VS_BACKEND_SMB ? "smb" : "webdav", c->font_size);
     fprintf(f, "[webdav]\nurl=%s\nuser=%s\npass=%s\ninsecure=%d\n\n", c->dav_url, c->dav_user,
             c->dav_pass, c->dav_insecure);
     fprintf(f, "[smb]\nurl=%s\nuser=%s\npass=%s\n\n", c->smb_url, c->smb_user, c->smb_pass);

@@ -19,6 +19,7 @@ typedef struct {
     char local_root[256]; /* default: ux0:Roms */
     char cloud_root[128]; /* default: GameRoms (relative to the share/WebDAV URL) */
     vs_backend_kind backend;
+    int font_size; /* UI font level 0..3 (small..extra large), default 1 */
 
     char dav_url[256];
     char dav_user[64];

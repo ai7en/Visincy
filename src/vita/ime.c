@@ -1,6 +1,7 @@
 /* SceImeDialog wrapper, modelled on the vita2d / VitaShell usage.
  * Check field names against vita-headers (psp2/ime_dialog.h) of your SDK. */
 #include "ime.h"
+#include "gfx.h"
 
 #include <psp2/common_dialog.h>
 #include <psp2/ime_dialog.h>
@@ -85,6 +86,7 @@ int ime_text(const char *title, const char *initial, char *out, size_t outn, int
     while (sceImeDialogGetStatus() != SCE_COMMON_DIALOG_STATUS_FINISHED) {
         vita2d_start_drawing();
         vita2d_clear_screen();
+        gfx_background(sceKernelGetProcessTimeWide() / 1000);
         vita2d_end_drawing();
         vita2d_common_dialog_update();
         vita2d_swap_buffers();

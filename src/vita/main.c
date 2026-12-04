@@ -21,6 +21,7 @@
 #include "../core/ops.h"
 #include "../core/vs_util.h"
 #include "backend_factory.h"
+#include "gfx.h"
 #include "ime.h"
 
 #define CONFIG_PATH "ux0:data/Visincy/config.ini"
@@ -28,21 +29,8 @@
 /* newlib heap for the app (malloc). Game lists + 128KB I/O buffers are small. */
 int _newlib_heap_size_user = 96 * 1024 * 1024;
 
-#define COL_BG RGBA8(18, 20, 28, 255)
-#define COL_HDR RGBA8(34, 40, 58, 255)
-#define COL_TXT RGBA8(230, 232, 240, 255)
-#define COL_DIM RGBA8(140, 146, 165, 255)
-#define COL_SEL RGBA8(52, 84, 150, 255)
-#define COL_OK RGBA8(110, 210, 130, 255)
-#define COL_CLOUD RGBA8(110, 170, 255, 255)
-#define COL_DEV RGBA8(255, 200, 100, 255)
-#define COL_DIFF RGBA8(255, 120, 120, 255)
+#define COL_BG GFX_RGBA(9, 7, 30, 255)
 
-#define ROW_H 24
-#define LIST_Y 74
-#define LIST_ROWS 16
-
-static vita2d_pgf *pgf;
 static vs_config cfg;
 static vs_backend *backend; /* touched only by the worker thread (or when idle) */
 
@@ -129,7 +117,7 @@ static void txt(int x, int y, unsigned int col, const char *fmt, ...)
     va_start(ap, fmt);
     vsnprintf(b, sizeof b, fmt, ap);
     va_end(ap);
-    vita2d_pgf_draw_text(pgf, x, y, col, 1.0f, b);
+    gfx_text(x, y, col, gfx_L.scale, b);
 }
 
 /* ================= networking init ================= */
@@ -482,18 +470,23 @@ static void input_poll(void)
 
 static int move_cursor(int *cur, int *scroll, int n)
 {
+    int rows = gfx_L.rows;
     if (btn_press & SCE_CTRL_DOWN && *cur < n - 1)
         (*cur)++;
     if (btn_press & SCE_CTRL_UP && *cur > 0)
         (*cur)--;
     if (btn_press & SCE_CTRL_RTRIGGER)
-        *cur = (*cur + LIST_ROWS < n) ? *cur + LIST_ROWS : (n ? n - 1 : 0);
+        *cur = (*cur + rows < n) ? *cur + rows : (n ? n - 1 : 0);
     if (btn_press & SCE_CTRL_LTRIGGER)
-        *cur = (*cur - LIST_ROWS > 0) ? *cur - LIST_ROWS : 0;
+        *cur = (*cur - rows > 0) ? *cur - rows : 0;
+    if (*scroll > n - rows) /* font size may have changed the number of rows */
+        *scroll = n - rows;
+    if (*scroll < 0)
+        *scroll = 0;
     if (*cur < *scroll)
         *scroll = *cur;
-    if (*cur >= *scroll + LIST_ROWS)
-        *scroll = *cur - LIST_ROWS + 1;
+    if (*cur >= *scroll + rows)
+        *scroll = *cur - rows + 1;
     return 0;
 }
 
@@ -592,19 +585,6 @@ static void popup_handle(void)
 
 /* ================= screens ================= */
 
-static const char *status_icon(vs_status s)
-{
-    switch (s) {
-    case VS_SYNCED:
-        return "=";
-    case VS_CLOUD_ONLY:
-        return "v";
-    case VS_DEVICE_ONLY:
-        return "^";
-    default:
-        return "!";
-    }
-}
 
 static unsigned int status_col(vs_status s)
 {
@@ -620,81 +600,135 @@ static unsigned int status_col(vs_status s)
     }
 }
 
+#define RX (gfx_L.list_x + gfx_L.pad)
+#define RW (gfx_L.list_w - 2 * gfx_L.pad)
+
+static int row_top(int i)
+{
+    return gfx_L.list_y + gfx_L.pad + i * gfx_L.row_h;
+}
+
+static int base(int top)
+{
+    return gfx_baseline(top, gfx_L.row_h, gfx_L.scale);
+}
+
+static void list_panel(void)
+{
+    gfx_panel(gfx_L.list_x, gfx_L.list_y, gfx_L.list_w, gfx_L.list_h, 24);
+}
+
+static void row_pill(int top)
+{
+    gfx_pill_selected(RX, top, RW, gfx_L.row_h - 3);
+}
+
+static void list_scrollbar(int total, int first)
+{
+    gfx_scrollbar(gfx_L.list_x + gfx_L.list_w - 11, gfx_L.list_y + gfx_L.pad + 4,
+                  gfx_L.list_h - 2 * gfx_L.pad - 8, total, first, gfx_L.rows);
+}
+
 static void header(const char *title, const char *sub)
 {
-    vita2d_draw_rectangle(0, 0, 960, 64, COL_HDR);
-    txt(16, 28, COL_TXT, "%s", title);
-    txt(16, 54, COL_DIM, "%s", sub);
+    int x = gfx_L.hdr_x, y = gfx_L.hdr_y, w = gfx_L.hdr_w, h = gfx_L.hdr_h;
+    int ty = y + 10 + (int)(20 * gfx_L.scale);
+    gfx_panel(x, y, w, h, 20);
+    gfx_text_fit(x + 22, ty, COL_TXT, gfx_L.scale * 1.12f, w - 44, title);
+    gfx_text_fit(x + 22, ty + (int)(22 * gfx_L.scale), COL_DIM, gfx_L.scale * 0.85f, w - 44, sub);
 }
 
 static void footer(const char *s)
 {
-    vita2d_draw_rectangle(0, 514, 960, 30, COL_HDR);
-    txt(12, 536, COL_DIM, "%s", s);
+    int x = gfx_L.list_x, y = gfx_L.foot_y, w = gfx_L.list_w, h = gfx_L.foot_h;
+    gfx_panel(x, y, w, h, h / 2);
+    gfx_text_fit(x + 24, y + h / 2 + 5, COL_DIM, 0.8f, w - 48, s);
 }
 
 static void draw_consoles(void)
 {
-    int i;
+    int i, rx = RX, rw = RW, col2 = rx + rw * 30 / 100;
     char sub[300];
-    snprintf(sub, sizeof sub, "%s  |  cloud: %s  |  device: %s", backend ? backend->name :
-             (cfg.backend == VS_BACKEND_SMB ? "SMB" : "WebDAV"), cfg.cloud_root, cfg.local_root);
-    header("Visincy - consoles", sub);
-    for (i = con_scroll; i < ncon && i < con_scroll + LIST_ROWS; i++) {
-        int y = LIST_Y + (i - con_scroll) * ROW_H;
+    snprintf(sub, sizeof sub, "%s   |   cloud: %s   |   device: %s",
+             backend ? backend->name : (cfg.backend == VS_BACKEND_SMB ? "SMB" : "WebDAV"),
+             cfg.cloud_root, cfg.local_root);
+    header("Consoles", sub);
+    list_panel();
+    for (i = con_scroll; i < ncon && i < con_scroll + gfx_L.rows; i++) {
+        int top = row_top(i - con_scroll), b = base(top);
         const char *custom = vs_config_custom_path(&cfg, consoles[i]);
         char dir[300];
         if (i == con_cur)
-            vita2d_draw_rectangle(0, y - 2, 960, ROW_H, COL_SEL);
+            row_pill(top);
         vs_config_local_dir(&cfg, consoles[i], dir, sizeof dir);
-        txt(16, y + 16, COL_TXT, "%s%s", consoles[i], custom[0] ? " *" : "");
-        txt(260, y + 16, COL_DIM, "%s", dir);
+        gfx_text_fit(rx + 20, b, COL_TXT, gfx_L.scale, col2 - rx - 46, consoles[i]);
+        if (custom[0]) /* dot = custom device folder */
+            gfx_circle(col2 - 18, top + gfx_L.row_h / 2 - 2, 4, COL_ACCENT);
+        gfx_text_fit(col2, b, COL_DIM, gfx_L.scale * 0.9f, rx + rw - 28 - col2, dir);
     }
     if (!ncon)
-        txt(16, LIST_Y + 20, COL_DIM, "No consoles found. Check Settings (START) or add one (SELECT).");
-    footer("X open  []: custom device folder  /\\: reset folder  SELECT: add console  L+R: refresh  START: settings");
+        gfx_text(rx + 20, base(row_top(0)), COL_DIM, gfx_L.scale * 0.9f,
+                 "No consoles found. Open Settings (START) or add one (SELECT).");
+    list_scrollbar(ncon, con_scroll);
+    footer("X open    []: custom device folder    /\\: reset folder    SELECT: add console    L+R: refresh    START: settings");
 }
 
 static void draw_games(void)
 {
-    int i, sel = 0;
+    int i, sel = 0, rx = RX, rw = RW, right = RX + RW - 28;
+    float sc = gfx_L.scale, sm = sc * 0.9f;
+    int stat_w = gfx_text_w(sm, "device only") + 8, size_w = gfx_text_w(sm, "1023.9 GB") + 8;
+    int cb = gfx_L.row_h - 12, name_x, size_r;
     char sub[400], dir[300];
+
+    if (cb < 12)
+        cb = 12;
+    name_x = rx + 18 + cb + 32;
+    size_r = right - stat_w - 14;
     vs_config_local_dir(&cfg, cur_console, dir, sizeof dir);
     for (i = 0; i < ngames; i++)
         sel += g_sel[i];
-    snprintf(sub, sizeof sub, "device: %s%s  |  %d files, %d selected", dir,
+    snprintf(sub, sizeof sub, "device: %s%s   |   %d files, %d selected", dir,
              vs_config_custom_path(&cfg, cur_console)[0] ? " (custom)" : "", ngames, sel);
     header(cur_console, sub);
-    for (i = g_scroll; i < ngames && i < g_scroll + LIST_ROWS; i++) {
-        int y = LIST_Y + (i - g_scroll) * ROW_H;
-        char sz[24];
+    list_panel();
+    for (i = g_scroll; i < ngames && i < g_scroll + gfx_L.rows; i++) {
+        int top = row_top(i - g_scroll), b = base(top), cy = top + (gfx_L.row_h - 3 - cb) / 2;
+        char szs[24];
         int64_t s = games[i].local_size >= 0 ? games[i].local_size : games[i].remote_size;
-        vs_fmt_size(s, sz, sizeof sz);
+        unsigned scol = status_col(games[i].status);
+        vs_fmt_size(s, szs, sizeof szs);
         if (i == g_cur)
-            vita2d_draw_rectangle(0, y - 2, 960, ROW_H, COL_SEL);
-        txt(12, y + 16, COL_TXT, "%s", g_sel[i] ? "[x]" : "[ ]");
-        txt(56, y + 16, status_col(games[i].status), "%s", status_icon(games[i].status));
-        txt(80, y + 16, COL_TXT, "%.70s", games[i].rel);
-        txt(700, y + 16, COL_DIM, "%s", sz);
-        txt(800, y + 16, status_col(games[i].status), "%s", vs_status_label(games[i].status));
+            row_pill(top);
+        gfx_rrect_outline(rx + 18, cy, cb, cb, 5, GFX_RGBA(255, 255, 255, 150));
+        if (g_sel[i])
+            gfx_rrect(rx + 21, cy + 3, cb - 6, cb - 6, 3, COL_ACCENT);
+        gfx_circle(rx + 18 + cb + 14, top + gfx_L.row_h / 2 - 2, 5, scol);
+        gfx_text_fit(name_x, b, COL_TXT, sc, size_r - size_w - 16 - name_x, games[i].rel);
+        gfx_text(size_r - gfx_text_w(sm, szs), b, COL_DIM, sm, szs);
+        gfx_text(right - stat_w, b, scol, sm, vs_status_label(games[i].status));
     }
     if (!ngames)
-        txt(16, LIST_Y + 20, COL_DIM, "Empty on both sides.");
-    footer("X actions  []: select  L+R: rescan  O back      = synced  v cloud only  ^ device only  ! differs");
+        gfx_text(rx + 20, base(row_top(0)), COL_DIM, sc * 0.9f, "Empty on both sides.");
+    list_scrollbar(ngames, g_scroll);
+    footer("X actions    []: select    L+R: rescan    O back");
 }
 
-enum { S_BACKEND, S_DAV_URL, S_DAV_USER, S_DAV_PASS, S_DAV_INSEC, S_SMB_URL, S_SMB_USER,
+enum { S_FONT, S_BACKEND, S_DAV_URL, S_DAV_USER, S_DAV_PASS, S_DAV_INSEC, S_SMB_URL, S_SMB_USER,
        S_SMB_PASS, S_LOCAL_ROOT, S_CLOUD_ROOT, S_COUNT };
-static int set_cur;
+static int set_cur, set_scroll;
 
 static void settings_label(int i, char *label, size_t ln, char *val, size_t vn)
 {
-    static const char *L[] = {"Cloud type", "WebDAV URL", "WebDAV user", "WebDAV password",
+    static const char *L[] = {"Font size", "Cloud type", "WebDAV URL", "WebDAV user", "WebDAV password",
                               "Accept invalid TLS cert", "SMB URL (smb://host/share)", "SMB user",
                               "SMB password", "Device ROM root folder", "Cloud root folder"};
     snprintf(label, ln, "%s", L[i]);
     val[0] = 0;
     switch (i) {
+    case S_FONT:
+        snprintf(val, vn, "<  %s  >", gfx_font_name(cfg.font_size));
+        break;
     case S_BACKEND:
         snprintf(val, vn, "%s", cfg.backend == VS_BACKEND_SMB ? "SMB share" : "WebDAV");
         break;
@@ -747,6 +781,10 @@ static void close_backend(void)
 static void settings_activate(void)
 {
     switch (set_cur) {
+    case S_FONT:
+        cfg.font_size = (cfg.font_size + 1) % GFX_FONT_LEVELS;
+        gfx_set_font(cfg.font_size);
+        break;
     case S_BACKEND:
         cfg.backend = cfg.backend == VS_BACKEND_SMB ? VS_BACKEND_WEBDAV : VS_BACKEND_SMB;
         break;
@@ -784,51 +822,58 @@ static void settings_activate(void)
 
 static void draw_settings(void)
 {
-    int i;
-    header("Settings", "X edit  O save & back");
-    for (i = 0; i < S_COUNT; i++) {
-        int y = LIST_Y + i * ROW_H;
+    int i, rx = RX, rw = RW, vx = rx + rw * 38 / 100;
+    header("Settings", "X change    LEFT/RIGHT: font size    O: save & back");
+    list_panel();
+    for (i = set_scroll; i < S_COUNT && i < set_scroll + gfx_L.rows; i++) {
+        int top = row_top(i - set_scroll), b = base(top);
         char l[64], v[300];
         settings_label(i, l, sizeof l, v, sizeof v);
         if (i == set_cur)
-            vita2d_draw_rectangle(0, y - 2, 960, ROW_H, COL_SEL);
-        txt(16, y + 16, COL_TXT, "%s", l);
-        txt(320, y + 16, COL_DIM, "%.60s", v);
+            row_pill(top);
+        gfx_text_fit(rx + 20, b, COL_TXT, gfx_L.scale, vx - rx - 36, l);
+        gfx_text_fit(vx, b, i == set_cur ? COL_TXT : COL_DIM, gfx_L.scale * 0.95f, rx + rw - 28 - vx, v);
     }
-    txt(16, LIST_Y + S_COUNT * ROW_H + 24, COL_DIM,
-        "Per-console device folders: Consoles screen, [] on a console.");
-    footer("Config: " CONFIG_PATH);
+    list_scrollbar(S_COUNT, set_scroll);
+    footer("Config: " CONFIG_PATH "    |    per-console device folders: Consoles screen, [] on a console");
 }
 
 static void draw_popup(void)
 {
-    int i, w = 520, h = 60 + pop.n * ROW_H, x = (960 - w) / 2, y = (544 - h) / 2;
-    vita2d_draw_rectangle(0, 0, 960, 544, RGBA8(0, 0, 0, 140));
-    vita2d_draw_rectangle(x, y, w, h, COL_HDR);
-    txt(x + 16, y + 28, COL_TXT, "%s", pop.title);
+    int i, rh = gfx_L.row_h, w = 600, tb = (int)(40 + 20 * gfx_L.scale);
+    int h = tb + 8 + pop.n * rh + 14, x = (960 - w) / 2, y = (544 - h) / 2;
+    vita2d_draw_rectangle(0, 0, 960, 544, GFX_RGBA(6, 4, 20, 150));
+    gfx_panel_strong(x, y, w, h, 26);
+    gfx_text_fit(x + 26, y + 20 + (int)(16 * gfx_L.scale), COL_ACCENT, gfx_L.scale * 1.05f, w - 52,
+                 pop.title);
     for (i = 0; i < pop.n; i++) {
-        int yy = y + 44 + i * ROW_H;
+        int top = y + tb + 8 + i * rh;
         if (i == pop.cur)
-            vita2d_draw_rectangle(x + 4, yy - 2, w - 8, ROW_H, COL_SEL);
-        txt(x + 16, yy + 16, COL_TXT, "%s", pop.items[i]);
+            gfx_pill_selected(x + 12, top, w - 24, rh - 3);
+        gfx_text_fit(x + 32, gfx_baseline(top, rh, gfx_L.scale), COL_TXT, gfx_L.scale, w - 64,
+                     pop.items[i]);
     }
 }
 
 static void draw_picker(void)
 {
-    int i;
-    vita2d_draw_rectangle(0, 0, 960, 544, COL_BG);
+    int i, rx = RX, rw = RW;
     header(pick.target_console[0] ? "Pick device folder for this console" : "Pick device ROM root",
            pick.cur[0] ? pick.cur : "(partitions)");
-    for (i = pick.scroll; i < pick.n && i < pick.scroll + LIST_ROWS; i++) {
-        int y = LIST_Y + (i - pick.scroll) * ROW_H;
+    list_panel();
+    for (i = pick.scroll; i < pick.n && i < pick.scroll + gfx_L.rows; i++) {
+        int top = row_top(i - pick.scroll), b = base(top), cy = top + gfx_L.row_h / 2 - 2;
         if (i == pick.sel)
-            vita2d_draw_rectangle(0, y - 2, 960, ROW_H, COL_SEL);
-        txt(16, y + 16, COL_TXT, "%s", pick.names[i]);
+            row_pill(top);
+        gfx_rrect(rx + 20, cy - 8, 11, 6, 3, COL_DEV); /* folder glyph */
+        gfx_rrect(rx + 20, cy - 4, 22, 14, 4, COL_DEV);
+        gfx_text_fit(rx + 54, b, COL_TXT, gfx_L.scale, rw - 54 - 30, pick.names[i]);
     }
     if (!pick.n)
-        txt(16, LIST_Y + 20, COL_DIM, "(no subfolders)  START selects the current folder");
-    footer("X open  O up  START: use this folder  /\\: new folder");
+        gfx_text(rx + 20, base(row_top(0)), COL_DIM, gfx_L.scale * 0.9f,
+                 "(no subfolders)    START selects the current folder");
+    list_scrollbar(pick.n, pick.scroll);
+    footer("X open    O up    START: use this folder    /\\: new folder");
 }
 
 static void picker_input(void)
@@ -927,10 +972,13 @@ static void handle_games(void)
 
 static void handle_settings(void)
 {
-    if (btn_press & SCE_CTRL_DOWN && set_cur < S_COUNT - 1)
-        set_cur++;
-    if (btn_press & SCE_CTRL_UP && set_cur > 0)
-        set_cur--;
+    move_cursor(&set_cur, &set_scroll, S_COUNT);
+    if (set_cur == S_FONT) {
+        if ((btn_press & SCE_CTRL_LEFT) && cfg.font_size > 0)
+            gfx_set_font(--cfg.font_size);
+        if ((btn_press & SCE_CTRL_RIGHT) && cfg.font_size < GFX_FONT_LEVELS - 1)
+            gfx_set_font(++cfg.font_size);
+    }
     if (btn_press & SCE_CTRL_CROSS)
         settings_activate();
     if (btn_press & (SCE_CTRL_CIRCLE | SCE_CTRL_START)) {
@@ -944,23 +992,27 @@ static void handle_settings(void)
 static void draw_busy(void)
 {
     char m[200];
-    int w = 640, x = 160, y = 200;
+    float sc = gfx_L.scale;
+    int w = 640, h = 130 + (int)(36 * sc), x = 160, y = (544 - h) / 2;
+    int bx = x + 28, bw = w - 56, by = y + 30 + (int)(28 * sc);
     pthread_mutex_lock(&job.mu);
     snprintf(m, sizeof m, "%s", job.msg);
     pthread_mutex_unlock(&job.mu);
-    vita2d_draw_rectangle(0, 0, 960, 544, RGBA8(0, 0, 0, 150));
-    vita2d_draw_rectangle(x, y, w, 120, COL_HDR);
-    txt(x + 16, y + 32, COL_TXT, "%.64s", m);
+    vita2d_draw_rectangle(0, 0, 960, 544, GFX_RGBA(6, 4, 20, 150));
+    gfx_panel_strong(x, y, w, h, 30);
+    gfx_text_fit(bx, y + 20 + (int)(18 * sc), COL_TXT, sc, bw, m);
     if (job.total > 0) {
-        float f = (float)job.done / (float)job.total;
-        char a[24], b[24];
-        vita2d_draw_rectangle(x + 16, y + 52, w - 32, 14, COL_BG);
-        vita2d_draw_rectangle(x + 16, y + 52, (int)((w - 32) * f), 14, COL_OK);
+        char a[24], b[24], line[96];
+        gfx_progress(bx, by, bw, 14, (float)job.done / (float)job.total);
         vs_fmt_size(job.done, a, sizeof a);
         vs_fmt_size(job.total, b, sizeof b);
-        txt(x + 16, y + 92, COL_DIM, "%s / %s   (O: cancel)", a, b);
+        snprintf(line, sizeof line, "%s / %s    (O: cancel)", a, b);
+        gfx_text(bx, by + 24 + (int)(14 * sc), COL_DIM, sc * 0.9f, line);
     } else {
-        txt(x + 16, y + 92, COL_DIM, "Please wait...   (O: cancel)");
+        int pos = (int)((now_ms() / 3) % (uint64_t)(bw - 90));
+        gfx_rrect(bx, by, bw, 14, 7, GFX_RGBA(255, 255, 255, 36));
+        gfx_rrect_grad(bx + pos, by, 90, 14, 7, GFX_RGBA(120, 235, 255, 235), GFX_RGBA(170, 120, 255, 235));
+        gfx_text(bx, by + 24 + (int)(14 * sc), COL_DIM, sc * 0.9f, "Please wait...    (O: cancel)");
     }
 }
 
@@ -968,18 +1020,33 @@ int main(void)
 {
     vita2d_init();
     vita2d_set_clear_color(COL_BG);
-    pgf = vita2d_load_default_pgf();
+    gfx_init();
     sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG);
     net_init();
 
     vs_config_defaults(&cfg);
     vs_config_load(&cfg, CONFIG_PATH);
+    gfx_set_font(cfg.font_size);
     if ((cfg.backend == VS_BACKEND_WEBDAV && !cfg.dav_url[0]) ||
         (cfg.backend == VS_BACKEND_SMB && !cfg.smb_url[0])) {
         screen = SC_SETTINGS;
         set_toast("Welcome! Set up your cloud first.");
     } else {
         start_job(J_REFRESH, 0);
+    }
+
+    { /* splash: shown while the first network refresh already runs; any key skips */
+        uint64_t t0 = now_ms();
+        while (now_ms() - t0 < 1600) {
+            input_poll();
+            if (btn_press & (SCE_CTRL_CROSS | SCE_CTRL_CIRCLE | SCE_CTRL_START))
+                break;
+            vita2d_start_drawing();
+            vita2d_clear_screen();
+            gfx_splash(now_ms() - t0);
+            vita2d_end_drawing();
+            vita2d_swap_buffers();
+        }
     }
 
     for (;;) {
@@ -1005,21 +1072,28 @@ int main(void)
 
         vita2d_start_drawing();
         vita2d_clear_screen();
-        if (screen == SC_CONSOLES)
+        gfx_background(now_ms());
+        if (pick.active)
+            draw_picker();
+        else if (screen == SC_CONSOLES)
             draw_consoles();
         else if (screen == SC_GAMES)
             draw_games();
         else
             draw_settings();
-        if (pick.active)
-            draw_picker();
         if (pop.kind)
             draw_popup();
         if (job.busy)
             draw_busy();
         if (toast[0] && now_ms() < toast_until) {
-            vita2d_draw_rectangle(0, 470, 960, 40, RGBA8(0, 0, 0, 200));
-            txt(16, 497, COL_TXT, "%.110s", toast);
+            float ts = gfx_L.scale * 0.95f;
+            int tw = gfx_text_w(ts, toast) + 56, th = (int)(18 + 22 * ts), tx, ty;
+            if (tw > 920)
+                tw = 920;
+            tx = (960 - tw) / 2;
+            ty = gfx_L.foot_y - th - 12;
+            gfx_panel_strong(tx, ty, tw, th, th / 2);
+            gfx_text_fit(tx + 28, ty + th / 2 + (int)(6 * ts), COL_TXT, ts, tw - 56, toast);
         }
         vita2d_end_drawing();
         vita2d_swap_buffers();
