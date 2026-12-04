@@ -1018,7 +1018,7 @@ static void draw_busy(void)
 
 int main(void)
 {
-    vita2d_init();
+    vita2d_init_advanced(4 * 1024 * 1024); /* bigger temp pool for vertices */
     vita2d_set_clear_color(COL_BG);
     gfx_init();
     sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG);

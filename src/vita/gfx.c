@@ -10,6 +10,8 @@
 
 gfx_layout gfx_L;
 
+static void free_slices(void);
+
 static vita2d_pgf *pgf;
 static vita2d_texture *blob_tex; /* soft radial falloff, tinted at draw time */
 static vita2d_texture *logo_tex; /* app0:assets/logo.png (optional) */
@@ -20,23 +22,20 @@ static const char *k_font_name[GFX_FONT_LEVELS] = {"Small", "Medium", "Large", "
 
 /* ------------------------------------------------------------ colour utils */
 
-static unsigned ch(unsigned c, int shift) { return (c >> shift) & 0xFF; }
+static int ch(unsigned c, int shift) { return (int)((c >> shift) & 0xFF); }
 
+/* NOTE: all channel maths is signed; unsigned subtraction here once wrapped
+ * around and painted bright bands where the gradient gets darker. */
 static unsigned lerp_col(unsigned a, unsigned b, float t)
 {
     if (t < 0.f)
         t = 0.f;
     if (t > 1.f)
         t = 1.f;
-    return GFX_RGBA((int)(ch(a, 0) + (ch(b, 0) - (int)ch(a, 0)) * t),
-                    (int)(ch(a, 8) + (ch(b, 8) - (int)ch(a, 8)) * t),
-                    (int)(ch(a, 16) + (ch(b, 16) - (int)ch(a, 16)) * t),
-                    (int)(ch(a, 24) + (ch(b, 24) - (int)ch(a, 24)) * t));
-}
-
-static unsigned scale_alpha(unsigned c, float f)
-{
-    return GFX_RGBA((int)ch(c, 0), (int)ch(c, 8), (int)ch(c, 16), (int)(ch(c, 24) * f));
+    return GFX_RGBA((int)(ch(a, 0) + (ch(b, 0) - ch(a, 0)) * t),
+                    (int)(ch(a, 8) + (ch(b, 8) - ch(a, 8)) * t),
+                    (int)(ch(a, 16) + (ch(b, 16) - ch(a, 16)) * t),
+                    (int)(ch(a, 24) + (ch(b, 24) - ch(a, 24)) * t));
 }
 
 static void span(int x, int y, int w, int h, unsigned col)
@@ -124,6 +123,7 @@ void gfx_init(void)
 
 void gfx_shutdown(void)
 {
+    free_slices();
     if (blob_tex)
         vita2d_free_texture(blob_tex);
     if (logo_tex)
@@ -187,84 +187,173 @@ int gfx_baseline(int top, int row_h, float scale)
     return top + row_h / 2 + (int)(6.f * scale + 0.5f);
 }
 
-/* ---------------------------------------------------------------- shapes */
+/* ---------------------------------------------------------------- shapes
+ * Every rounded shape is drawn from a small pre-rendered 9-slice texture:
+ * 4 corners + 4 edge strips + centre = 9 draw calls, independent of the
+ * radius. (An earlier per-scanline version issued thousands of draw calls
+ * per frame, which overflowed the GXM rings and corrupted the picture.) */
 
-/* Rounded rectangle with a vertical colour gradient and anti-aliased corners.
- * The body is drawn without overlaps, so translucent colours stay uniform. */
-void gfx_rrect_grad(int x, int y, int w, int h, int r, unsigned ct, unsigned cb)
+enum { K_SOLID, K_OUTLINE, K_PANEL, K_STRONG, K_PILL };
+#define M_SHADOW 10
+
+typedef struct {
+    int kind, r, m;
+    vita2d_texture *tex;
+} slice;
+
+static slice slices[64];
+static int nslices;
+
+static float clamp01(float v) { return v < 0.f ? 0.f : (v > 1.f ? 1.f : v); }
+
+/* straight-alpha "over": dst = src over dst; colours 0..255, alpha 0..1 */
+static void over(float d[4], float sr, float sg, float sb, float sa)
 {
-    int i, yy, band, mid;
+    float oa = sa + d[3] * (1.f - sa);
+    if (oa <= 0.f)
+        return;
+    d[0] = (sr * sa + d[0] * d[3] * (1.f - sa)) / oa;
+    d[1] = (sg * sa + d[1] * d[3] * (1.f - sa)) / oa;
+    d[2] = (sb * sa + d[2] * d[3] * (1.f - sa)) / oa;
+    d[3] = oa;
+}
+
+static float sdf_rrect(float px, float py, float cx, float cy, float hs, float r)
+{
+    float qx = fabsf(px - cx) - (hs - r), qy = fabsf(py - cy) - (hs - r);
+    float ax = qx > 0.f ? qx : 0.f, ay = qy > 0.f ? qy : 0.f;
+    float inside = qx > qy ? qx : qy;
+    return sqrtf(ax * ax + ay * ay) + (inside < 0.f ? inside : 0.f) - r;
+}
+
+static slice *get_slice(int kind, int r)
+{
+    int i, m, c, n, x, y;
+    slice *s;
+    uint32_t *px;
+    int stride;
+
+    for (i = 0; i < nslices; i++)
+        if (slices[i].kind == kind && slices[i].r == r)
+            return &slices[i];
+    if (nslices >= 64)
+        return NULL;
+    m = (kind == K_PANEL || kind == K_STRONG) ? M_SHADOW : 0;
+    c = r + m;
+    n = 2 * c + 1;
+    s = &slices[nslices];
+    s->kind = kind;
+    s->r = r;
+    s->m = m;
+    s->tex = vita2d_create_empty_texture(n, n);
+    if (!s->tex)
+        return NULL;
+    px = vita2d_texture_get_datap(s->tex);
+    stride = vita2d_texture_get_stride(s->tex) / 4;
+
+    for (y = 0; y < n; y++)
+        for (x = 0; x < n; x++) {
+            float d4[4] = {0.f, 0.f, 0.f, 0.f};
+            float cx = n * 0.5f, hs = r + 0.5f;
+            float fx = x + 0.5f, fy = y + 0.5f;
+            float d = sdf_rrect(fx, fy, cx, cx, hs, (float)r);
+            float cov = clamp01(0.5f - d);
+            float t = clamp01((fy - m) / (2.f * r + 1.f));
+
+            if (kind == K_SOLID) {
+                over(d4, 255, 255, 255, cov);
+            } else if (kind == K_OUTLINE) {
+                over(d4, 255, 255, 255, clamp01(1.f - fabsf(d + 0.5f))); /* 1px ring */
+            } else if (kind == K_PILL) {
+                float rr = 110 + 40 * t, gg = 205 - 95 * t, bb = 255;
+                over(d4, rr, gg, bb, 0.47f * cov);
+                over(d4, 255, 255, 255, 0.20f * clamp01(1.f - t * 2.f) * cov);
+                over(d4, 210, 235, 255, 0.67f * clamp01((d + 1.3f)) * cov);
+            } else { /* K_PANEL / K_STRONG: shadow, acrylic tint, gradient, sheen, border */
+                float tint = kind == K_STRONG ? 0.78f : 0.36f;
+                float w0 = kind == K_STRONG ? 0.157f : 0.133f, w1 = kind == K_STRONG ? 0.086f : 0.063f;
+                float ds = sdf_rrect(fx, fy - 4.f, cx, cx, hs, (float)r);
+                float sh = 0.38f * expf(-(ds > 0.f ? ds * ds : 0.f) / 32.f);
+                over(d4, 0, 0, 12, sh);
+                {
+                    float body[4] = {0.f, 0.f, 0.f, 0.f};
+                    over(body, 10, 8, 34, tint);
+                    over(body, 255 - 105 * t, 255 - 85 * t, 255, w0 + (w1 - w0) * t);
+                    over(body, 255, 255, 255, 0.24f * clamp01(1.f - t * 2.f));
+                    over(body, 255, 255, 255, 0.28f * clamp01(d + 1.3f));
+                    /* composite body (alpha scaled by coverage) over the shadow */
+                    over(d4, body[0], body[1], body[2], body[3] * cov);
+                }
+            }
+            px[y * stride + x] = GFX_RGBA((int)(d4[0] + 0.5f), (int)(d4[1] + 0.5f), (int)(d4[2] + 0.5f),
+                                          (int)(d4[3] * 255.f + 0.5f));
+        }
+    vita2d_texture_set_filters(s->tex, SCE_GXM_TEXTURE_FILTER_POINT, SCE_GXM_TEXTURE_FILTER_POINT);
+    nslices++;
+    return s;
+}
+
+static void free_slices(void)
+{
+    int i;
+    for (i = 0; i < nslices; i++)
+        vita2d_free_texture(slices[i].tex);
+    nslices = 0;
+}
+
+static void draw_slice(int kind, int x, int y, int w, int h, int r, unsigned tint)
+{
+    slice *s;
+    int m, c;
+    vita2d_texture *t;
 
     if (w <= 0 || h <= 0)
         return;
-    if (r * 2 > h)
-        r = h / 2;
     if (r * 2 > w)
         r = w / 2;
-    if (r < 1) {
-        span(x, y, w, h, ct == cb ? ct : lerp_col(ct, cb, 0.5f));
+    if (r * 2 > h)
+        r = h / 2;
+    if (r < 1)
+        r = 1;
+    s = get_slice(kind, r);
+    if (!s)
         return;
+    t = s->tex;
+    m = s->m;
+    c = r + m;
+#define PART(tx, ty, tw, th, dx, dy, sx, sy) \
+    vita2d_draw_texture_part_tint_scale(t, (float)(dx), (float)(dy), (float)(tx), (float)(ty), \
+                                        (float)(tw), (float)(th), (float)(sx), (float)(sy), tint)
+    PART(0, 0, c, c, x - m, y - m, 1, 1);
+    PART(c + 1, 0, c, c, x + w - r, y - m, 1, 1);
+    PART(0, c + 1, c, c, x - m, y + h - r, 1, 1);
+    PART(c + 1, c + 1, c, c, x + w - r, y + h - r, 1, 1);
+    if (w - 2 * r > 0) {
+        PART(c, 0, 1, c, x + r, y - m, w - 2 * r, 1);
+        PART(c, c + 1, 1, c, x + r, y + h - r, w - 2 * r, 1);
     }
-    for (i = 0; i < r; i++) {
-        float dy = r - i - 0.5f;
-        float insf = r - sqrtf((float)r * r - dy * dy);
-        int fl = (int)insf, ins = fl + 1;
-        float cov = 1.f - (insf - fl);
-        int k;
-        for (k = 0; k < 2; k++) {
-            int row = k ? y + h - 1 - i : y + i;
-            float t = h > 1 ? (float)(row - y) / (float)(h - 1) : 0.f;
-            unsigned col = ct == cb ? ct : lerp_col(ct, cb, t);
-            span(x + ins, row, w - 2 * ins, 1, col);
-            span(x + fl, row, 1, 1, scale_alpha(col, cov)); /* AA edge pixels */
-            span(x + w - 1 - fl, row, 1, 1, scale_alpha(col, cov));
-        }
+    if (h - 2 * r > 0) {
+        PART(0, c, c, 1, x - m, y + r, 1, h - 2 * r);
+        PART(c + 1, c, c, 1, x + w - r, y + r, 1, h - 2 * r);
     }
-    mid = h - 2 * r;
-    if (ct == cb) {
-        span(x, y + r, w, mid, ct);
-        return;
-    }
-    band = mid / 40 + 2;
-    for (yy = 0; yy < mid; yy += band) {
-        int bh = yy + band > mid ? mid - yy : band;
-        float t = (float)(r + yy + bh / 2) / (float)(h - 1);
-        span(x, y + r + yy, w, bh, lerp_col(ct, cb, t));
-    }
+    if (w - 2 * r > 0 && h - 2 * r > 0)
+        PART(c, c, 1, 1, x + r, y + r, w - 2 * r, h - 2 * r);
+#undef PART
 }
 
 void gfx_rrect(int x, int y, int w, int h, int r, unsigned col)
 {
-    gfx_rrect_grad(x, y, w, h, r, col, col);
+    draw_slice(K_SOLID, x, y, w, h, r, col);
+}
+
+void gfx_rrect_grad(int x, int y, int w, int h, int r, unsigned ct, unsigned cb)
+{
+    gfx_rrect(x, y, w, h, r, lerp_col(ct, cb, 0.5f));
 }
 
 void gfx_rrect_outline(int x, int y, int w, int h, int r, unsigned col)
 {
-    int i, prev;
-
-    if (w <= 1 || h <= 1)
-        return;
-    if (r * 2 > h)
-        r = h / 2;
-    if (r * 2 > w)
-        r = w / 2;
-    span(x + r, y, w - 2 * r, 1, col);
-    span(x + r, y + h - 1, w - 2 * r, 1, col);
-    span(x, y + r, 1, h - 2 * r, col);
-    span(x + w - 1, y + r, 1, h - 2 * r, col);
-    prev = r;
-    for (i = 0; i < r; i++) {
-        float dy = r - i - 0.5f;
-        int a = (int)(r - sqrtf((float)r * r - dy * dy));
-        int len = prev - a;
-        if (len < 1)
-            len = 1;
-        span(x + a, y + i, len, 1, col);
-        span(x + w - a - len, y + i, len, 1, col);
-        span(x + a, y + h - 1 - i, len, 1, col);
-        span(x + w - a - len, y + h - 1 - i, len, 1, col);
-        prev = a;
-    }
+    draw_slice(K_OUTLINE, x, y, w, h, r, col);
 }
 
 void gfx_circle(int cx, int cy, int r, unsigned col)
@@ -272,42 +361,19 @@ void gfx_circle(int cx, int cy, int r, unsigned col)
     vita2d_draw_fill_circle((float)cx, (float)cy, (float)r, col);
 }
 
-/* ----------------------------------------------------------------- glass */
-
-static void glass(int x, int y, int w, int h, int r, int tint_a, int white_top, int white_bot)
-{
-    int k, sheen_h;
-
-    for (k = 4; k >= 1; k--) /* soft drop shadow */
-        gfx_rrect(x - k, y - k + 5, w + 2 * k, h + 2 * k, r + k, GFX_RGBA(0, 0, 12, 12));
-    gfx_rrect(x, y, w, h, r, GFX_RGBA(10, 8, 34, tint_a)); /* acrylic tint: keeps text legible */
-    gfx_rrect_grad(x, y, w, h, r, GFX_RGBA(255, 255, 255, white_top),
-                   GFX_RGBA(150, 170, 255, white_bot));
-    sheen_h = h / 3 > 46 ? 46 : h / 3;
-    if (sheen_h > 6)
-        gfx_rrect_grad(x + 3, y + 2, w - 6, sheen_h, r > 4 ? r - 3 : r, GFX_RGBA(255, 255, 255, 38),
-                       GFX_RGBA(255, 255, 255, 0));
-    gfx_rrect_outline(x, y, w, h, r, GFX_RGBA(255, 255, 255, 70));
-}
-
 void gfx_panel(int x, int y, int w, int h, int r)
 {
-    glass(x, y, w, h, r, 120, 34, 16);
+    draw_slice(K_PANEL, x, y, w, h, r, GFX_RGBA(255, 255, 255, 255));
 }
 
 void gfx_panel_strong(int x, int y, int w, int h, int r)
 {
-    glass(x, y, w, h, r, 205, 40, 22);
+    draw_slice(K_STRONG, x, y, w, h, r, GFX_RGBA(255, 255, 255, 255));
 }
 
 void gfx_pill_selected(int x, int y, int w, int h)
 {
-    int r = h / 2;
-    gfx_rrect_grad(x, y, w, h, r, GFX_RGBA(110, 205, 255, 120), GFX_RGBA(150, 110, 255, 120));
-    if (h > 10)
-        gfx_rrect_grad(x + 2, y + 1, w - 4, h / 2, r > 3 ? r - 2 : r, GFX_RGBA(255, 255, 255, 50),
-                       GFX_RGBA(255, 255, 255, 0));
-    gfx_rrect_outline(x, y, w, h, r, GFX_RGBA(210, 235, 255, 170));
+    draw_slice(K_PILL, x, y, w, h, h / 2, GFX_RGBA(255, 255, 255, 255));
 }
 
 void gfx_scrollbar(int x, int y, int h, int total, int first, int visible)
@@ -334,7 +400,7 @@ void gfx_progress(int x, int y, int w, int h, float frac)
     fw = (int)(w * frac);
     if (fw < h)
         fw = h; /* keep the pill shape even at 0% */
-    gfx_rrect_grad(x, y, fw, h, h / 2, GFX_RGBA(120, 235, 255, 235), GFX_RGBA(170, 120, 255, 235));
+    gfx_rrect(x, y, fw, h, h / 2, GFX_RGBA(130, 220, 255, 240));
     gfx_rrect_outline(x, y, w, h, h / 2, GFX_RGBA(255, 255, 255, 60));
 }
 
@@ -361,10 +427,10 @@ void gfx_background(uint64_t t_ms)
         span(0, i * 32, 960, 33, c);
     }
 
-    blob(150 + 120 * sinf(t * 0.17f), 120 + 60 * cosf(t * 0.13f), 620, 620, GFX_RGBA(50, 200, 255, 95));
-    blob(810 + 100 * cosf(t * 0.12f), 170 + 70 * sinf(t * 0.15f), 660, 660, GFX_RGBA(255, 70, 190, 90));
-    blob(480 + 220 * sinf(t * 0.09f), 330 + 40 * cosf(t * 0.11f), 760, 560, GFX_RGBA(130, 90, 255, 75));
-    blob(480, 520, 900, 260, GFX_RGBA(255, 150, 70, 70)); /* low sun glow */
+    blob(150 + 120 * sinf(t * 0.17f), 120 + 60 * cosf(t * 0.13f), 620, 620, GFX_RGBA(50, 200, 255, 135));
+    blob(810 + 100 * cosf(t * 0.12f), 170 + 70 * sinf(t * 0.15f), 660, 660, GFX_RGBA(255, 70, 190, 125));
+    blob(480 + 220 * sinf(t * 0.09f), 330 + 40 * cosf(t * 0.11f), 760, 560, GFX_RGBA(130, 90, 255, 105));
+    blob(480, 520, 900, 260, GFX_RGBA(255, 150, 70, 90)); /* low sun glow */
 
     /* retro perspective grid, drifting towards the viewer */
     {
