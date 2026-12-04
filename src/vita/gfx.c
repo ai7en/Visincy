@@ -322,7 +322,7 @@ static void draw_slice(int kind, int x, int y, int w, int h, int r, unsigned tin
     m = s->m;
     c = r + m;
 #define PART(tx, ty, tw, th, dx, dy, sx, sy) \
-    vita2d_draw_texture_part_tint_scale(t, (float)(dx), (float)(dy), (float)(tx), (float)(ty), \
+    vita2d_draw_texture_tint_part_scale(t, (float)(dx), (float)(dy), (float)(tx), (float)(ty), \
                                         (float)(tw), (float)(th), (float)(sx), (float)(sy), tint)
     PART(0, 0, c, c, x - m, y - m, 1, 1);
     PART(c + 1, 0, c, c, x + w - r, y - m, 1, 1);

@@ -16,7 +16,7 @@ void vita2d_texture_set_filters(vita2d_texture *t, int a, int b);
 void vita2d_free_texture(vita2d_texture *t);
 vita2d_texture *vita2d_load_PNG_file(const char *f);
 void vita2d_draw_texture_tint_scale(const vita2d_texture *t, float x, float y, float sx, float sy, unsigned c);
-void vita2d_draw_texture_part_tint_scale(const vita2d_texture *t, float x, float y, float tx, float ty,
+void vita2d_draw_texture_tint_part_scale(const vita2d_texture *t, float x, float y, float tx, float ty,
                                          float tw, float th, float sx, float sy, unsigned c);
 void vita2d_draw_rectangle(float x, float y, float w, float h, unsigned c);
 void vita2d_draw_line(float x0, float y0, float x1, float y1, unsigned c);

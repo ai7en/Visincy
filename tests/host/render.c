@@ -33,7 +33,7 @@ unsigned vita2d_texture_get_width(const vita2d_texture *t) { return t->w; }
 void vita2d_texture_set_filters(vita2d_texture *t, int a, int b) { (void)t; (void)a; (void)b; }
 void vita2d_free_texture(vita2d_texture *t) { free(t->data); free(t); }
 vita2d_texture *vita2d_load_PNG_file(const char *f) { (void)f; return NULL; }
-void vita2d_draw_texture_part_tint_scale(const vita2d_texture *t, float x, float y, float tx, float ty,
+void vita2d_draw_texture_tint_part_scale(const vita2d_texture *t, float x, float y, float tx, float ty,
                                          float tw, float th, float sx, float sy, unsigned c)
 {
     int ox, oy, W = (int)(tw * sx + 0.5f), H = (int)(th * sy + 0.5f);
@@ -54,7 +54,7 @@ void vita2d_draw_texture_part_tint_scale(const vita2d_texture *t, float x, float
 }
 void vita2d_draw_texture_tint_scale(const vita2d_texture *t, float x, float y, float sx, float sy, unsigned c)
 {
-    vita2d_draw_texture_part_tint_scale(t, x, y, 0, 0, (float)t->w, (float)t->h, sx, sy, c);
+    vita2d_draw_texture_tint_part_scale(t, x, y, 0, 0, (float)t->w, (float)t->h, sx, sy, c);
 }
 void vita2d_draw_rectangle(float x, float y, float w, float h, unsigned c)
 {
