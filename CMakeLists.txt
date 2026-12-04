@@ -39,8 +39,8 @@ add_executable(${PROJECT_NAME} ${SOURCES})
 
 set(LIBS
   vita2d
-  curl ssl crypto zstd z
-  freetype png jpeg m c
+  curl ssl crypto zstd
+  freetype png jpeg z m c
   SceNet_stub SceNetCtl_stub SceSysmodule_stub
   SceDisplay_stub SceGxm_stub SceCtrl_stub SceTouch_stub
   SceCommonDialog_stub SceIme_stub SceAppMgr_stub
