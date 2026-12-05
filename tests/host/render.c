@@ -94,8 +94,12 @@ int main(int argc, char **argv)
     int i, lvl = argc > 2 ? atoi(argv[2]) : 1;
     unsigned long frame_calls[2];
     FILE *f;
+    static const gfx_hint H[] = {{GH_CROSS, "Open"}, {GH_SQUARE, "Device folder"}, {GH_TRIANGLE, "Reset folder"},
+                                 {GH_SELECT, "Add console"}, {GH_LR, "Refresh"}, {GH_START, "Settings"}};
     gfx_init();
     gfx_set_font(lvl);
+    gfx_set_footer_rows(gfx_hints_rows(H, 6));
+    printf("footer rows: %d\n", gfx_hints_rows(H, 6));
     for (int pass = 0; pass < 2; pass++) { /* pass 0 builds the slice cache */
         host_draw_calls = 0;
         gfx_background(4000);
@@ -117,8 +121,7 @@ int main(int argc, char **argv)
             gfx_text(gfx_L.list_x + 90, b, COL_TXT, gfx_L.scale, nm);
         }
         gfx_scrollbar(gfx_L.list_x + gfx_L.list_w - 11, gfx_L.list_y + 14, gfx_L.list_h - 28, 60, 5, gfx_L.rows);
-        gfx_panel(gfx_L.list_x, gfx_L.foot_y, gfx_L.list_w, gfx_L.foot_h, gfx_L.foot_h / 2);
-        gfx_text_fit(40, gfx_L.foot_y + 22, COL_DIM, 0.8f, 880, "X open   []: custom folder   SELECT: add");
+        gfx_hints_draw(H, 6);
         /* popup on top, like the busy dialog */
         if (argc > 3) { frame_calls[pass] = host_draw_calls; if (pass == 0) memset(host_fb, 0, sizeof host_fb); continue; }
         vita2d_draw_rectangle(0, 0, 960, 544, GFX_RGBA(6, 4, 20, 150));

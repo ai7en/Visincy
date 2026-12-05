@@ -638,11 +638,40 @@ static void header(const char *title, const char *sub)
     gfx_text_fit(x + 22, ty + (int)(22 * gfx_L.scale), COL_DIM, gfx_L.scale * 0.85f, w - 44, sub);
 }
 
-static void footer(const char *s)
+static const gfx_hint H_CONSOLES[] = {{GH_CROSS, "Open"}, {GH_SQUARE, "Device folder"},
+                                      {GH_TRIANGLE, "Reset folder"}, {GH_SELECT, "Add console"},
+                                      {GH_LR, "Refresh"}, {GH_START, "Settings"}};
+static const gfx_hint H_GAMES[] = {{GH_CROSS, "Actions"}, {GH_SQUARE, "Select"}, {GH_LR, "Rescan"},
+                                   {GH_CIRCLE, "Back"}};
+static const gfx_hint H_SETTINGS[] = {{GH_CROSS, "Change"}, {GH_DPAD_LR, "Font size"},
+                                      {GH_CIRCLE, "Save & back"}};
+static const gfx_hint H_PICKER[] = {{GH_CROSS, "Open"}, {GH_CIRCLE, "Up"}, {GH_TRIANGLE, "New folder"},
+                                    {GH_START, "Use this folder"}};
+
+/* hints for whatever is on screen right now */
+static int current_hints(const gfx_hint **h)
 {
-    int x = gfx_L.list_x, y = gfx_L.foot_y, w = gfx_L.list_w, h = gfx_L.foot_h;
-    gfx_panel(x, y, w, h, h / 2);
-    gfx_text_fit(x + 24, y + h / 2 + 5, COL_DIM, 0.8f, w - 48, s);
+    if (pick.active) {
+        *h = H_PICKER;
+        return (int)(sizeof H_PICKER / sizeof *H_PICKER);
+    }
+    if (screen == SC_GAMES) {
+        *h = H_GAMES;
+        return (int)(sizeof H_GAMES / sizeof *H_GAMES);
+    }
+    if (screen == SC_SETTINGS) {
+        *h = H_SETTINGS;
+        return (int)(sizeof H_SETTINGS / sizeof *H_SETTINGS);
+    }
+    *h = H_CONSOLES;
+    return (int)(sizeof H_CONSOLES / sizeof *H_CONSOLES);
+}
+
+static void footer_draw(void)
+{
+    const gfx_hint *h;
+    int n = current_hints(&h);
+    gfx_hints_draw(h, n);
 }
 
 static void draw_consoles(void)
@@ -670,7 +699,7 @@ static void draw_consoles(void)
         gfx_text(rx + 20, base(row_top(0)), COL_DIM, gfx_L.scale * 0.9f,
                  "No consoles found. Open Settings (START) or add one (SELECT).");
     list_scrollbar(ncon, con_scroll);
-    footer("X open    []: custom device folder    /\\: reset folder    SELECT: add console    L+R: refresh    START: settings");
+    footer_draw();
 }
 
 static void draw_games(void)
@@ -711,7 +740,7 @@ static void draw_games(void)
     if (!ngames)
         gfx_text(rx + 20, base(row_top(0)), COL_DIM, sc * 0.9f, "Empty on both sides.");
     list_scrollbar(ngames, g_scroll);
-    footer("X actions    []: select    L+R: rescan    O back");
+    footer_draw();
 }
 
 enum { S_FONT, S_BACKEND, S_DAV_URL, S_DAV_USER, S_DAV_PASS, S_DAV_INSEC, S_SMB_URL, S_SMB_USER,
@@ -823,7 +852,7 @@ static void settings_activate(void)
 static void draw_settings(void)
 {
     int i, rx = RX, rw = RW, vx = rx + rw * 38 / 100;
-    header("Settings", "X change    LEFT/RIGHT: font size    O: save & back");
+    header("Settings", "Config: " CONFIG_PATH);
     list_panel();
     for (i = set_scroll; i < S_COUNT && i < set_scroll + gfx_L.rows; i++) {
         int top = row_top(i - set_scroll), b = base(top);
@@ -835,7 +864,7 @@ static void draw_settings(void)
         gfx_text_fit(vx, b, i == set_cur ? COL_TXT : COL_DIM, gfx_L.scale * 0.95f, rx + rw - 28 - vx, v);
     }
     list_scrollbar(S_COUNT, set_scroll);
-    footer("Config: " CONFIG_PATH "    |    per-console device folders: Consoles screen, [] on a console");
+    footer_draw();
 }
 
 static void draw_popup(void)
@@ -873,7 +902,7 @@ static void draw_picker(void)
         gfx_text(rx + 20, base(row_top(0)), COL_DIM, gfx_L.scale * 0.9f,
                  "(no subfolders)    START selects the current folder");
     list_scrollbar(pick.n, pick.scroll);
-    footer("X open    O up    START: use this folder    /\\: new folder");
+    footer_draw();
 }
 
 static void picker_input(void)
@@ -1050,6 +1079,11 @@ int main(void)
     }
 
     for (;;) {
+        {
+            const gfx_hint *fh;
+            int fn = current_hints(&fh);
+            gfx_set_footer_rows(gfx_hints_rows(fh, fn)); /* wraps to 2 rows when needed */
+        }
         input_poll();
 
         if (job.finished)

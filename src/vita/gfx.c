@@ -16,6 +16,7 @@ static vita2d_pgf *pgf;
 static vita2d_texture *blob_tex; /* soft radial falloff, tinted at draw time */
 static vita2d_texture *logo_tex; /* app0:assets/logo.png (optional) */
 static int font_level = 1;
+static int foot_rows = 1;
 
 static const float k_scale[GFX_FONT_LEVELS] = {0.82f, 1.0f, 1.2f, 1.45f};
 static const char *k_font_name[GFX_FONT_LEVELS] = {"Small", "Medium", "Large", "Extra large"};
@@ -55,7 +56,7 @@ static void relayout(void)
     gfx_L.hdr_y = 12;
     gfx_L.hdr_w = 932;
     gfx_L.hdr_h = 20 + (int)(40 * s);
-    gfx_L.foot_h = 34;
+    gfx_L.foot_h = 10 + foot_rows * ((int)(20 * s * 0.85f + 0.5f) + 12);
     gfx_L.foot_y = 544 - 12 - gfx_L.foot_h;
     gfx_L.list_x = 14;
     gfx_L.list_w = 932;
@@ -65,6 +66,18 @@ static void relayout(void)
     gfx_L.rows = (gfx_L.list_h - 2 * gfx_L.pad) / gfx_L.row_h;
     if (gfx_L.rows < 1)
         gfx_L.rows = 1;
+}
+
+void gfx_set_footer_rows(int rows)
+{
+    if (rows < 1)
+        rows = 1;
+    if (rows > 4)
+        rows = 4;
+    if (rows != foot_rows) {
+        foot_rows = rows;
+        relayout();
+    }
 }
 
 void gfx_set_font(int level)
@@ -402,6 +415,119 @@ void gfx_progress(int x, int y, int w, int h, float frac)
         fw = h; /* keep the pill shape even at 0% */
     gfx_rrect(x, y, fw, h, h / 2, GFX_RGBA(130, 220, 255, 240));
     gfx_rrect_outline(x, y, w, h, h / 2, GFX_RGBA(255, 255, 255, 60));
+}
+
+/* ------------------------------------------------------------- hint bar */
+
+static int hint_icon_h(void) { return (int)(20 * gfx_L.scale * 0.85f + 0.5f); }
+static float hint_scale(void) { return gfx_L.scale * 0.85f; }
+
+static const char *icon_text(gfx_icon i)
+{
+    switch (i) {
+    case GH_START:
+        return "START";
+    case GH_SELECT:
+        return "SELECT";
+    case GH_LR:
+        return "L + R";
+    case GH_DPAD_LR:
+        return "<  >";
+    default:
+        return NULL;
+    }
+}
+
+static int hint_icon_w(gfx_icon i)
+{
+    const char *t = icon_text(i);
+    return t ? gfx_text_w(hint_scale() * 0.8f, t) + hint_icon_h() : hint_icon_h();
+}
+
+static int hint_w(const gfx_hint *h)
+{
+    return hint_icon_w(h->icon) + 8 + gfx_text_w(hint_scale(), h->label);
+}
+
+#define HINT_GAP 26
+#define HINT_PAD 24
+
+int gfx_hints_rows(const gfx_hint *h, int n)
+{
+    int i, x = 0, rows = 1, avail = gfx_L.list_w - 2 * HINT_PAD;
+    for (i = 0; i < n; i++) {
+        int w = hint_w(&h[i]);
+        if (x > 0 && x + w > avail) {
+            rows++;
+            x = 0;
+        }
+        x += w + HINT_GAP;
+    }
+    return rows;
+}
+
+static void line2(int x0, int y0, int x1, int y1, unsigned col)
+{
+    vita2d_draw_line((float)x0, (float)y0, (float)x1, (float)y1, col);
+    vita2d_draw_line((float)x0 + 1, (float)y0, (float)x1 + 1, (float)y1, col); /* 2px stroke */
+}
+
+static void draw_icon(gfx_icon ic, int x, int y, int ih)
+{
+    const char *t = icon_text(ic);
+    int w = hint_icon_w(ic), cx = x + ih / 2, cy = y + ih / 2, g = ih / 4 + 1;
+
+    if (t) { /* text chip: START / SELECT / L + R */
+        gfx_rrect(x, y, w, ih, ih / 2, GFX_RGBA(255, 255, 255, 40));
+        gfx_rrect_outline(x, y, w, ih, ih / 2, GFX_RGBA(255, 255, 255, 90));
+        gfx_text(x + (w - gfx_text_w(hint_scale() * 0.8f, t)) / 2, y + ih / 2 + (int)(5 * hint_scale()),
+                 COL_TXT, hint_scale() * 0.8f, t);
+        return;
+    }
+    gfx_circle(cx, cy, ih / 2, GFX_RGBA(255, 255, 255, 36));
+    gfx_rrect_outline(x, y, ih, ih, ih / 2, GFX_RGBA(255, 255, 255, 80));
+    switch (ic) {
+    case GH_CROSS: {
+        unsigned c = GFX_RGBA(140, 175, 255, 255);
+        line2(cx - g, cy - g, cx + g, cy + g, c);
+        line2(cx - g, cy + g, cx + g, cy - g, c);
+        break;
+    }
+    case GH_CIRCLE:
+        gfx_rrect_outline(cx - g, cy - g, 2 * g + 1, 2 * g + 1, g, GFX_RGBA(255, 125, 135, 255));
+        break;
+    case GH_SQUARE:
+        gfx_rrect_outline(cx - g, cy - g, 2 * g + 1, 2 * g + 1, 2, GFX_RGBA(255, 150, 215, 255));
+        break;
+    default: { /* GH_TRIANGLE */
+        unsigned c = GFX_RGBA(120, 235, 170, 255);
+        line2(cx, cy - g - 1, cx - g - 1, cy + g, c);
+        line2(cx, cy - g - 1, cx + g + 1, cy + g, c);
+        vita2d_draw_line((float)(cx - g - 1), (float)(cy + g), (float)(cx + g + 1), (float)(cy + g), c);
+        vita2d_draw_line((float)(cx - g - 1), (float)(cy + g + 1), (float)(cx + g + 1), (float)(cy + g + 1), c);
+        break;
+    }
+    }
+}
+
+void gfx_hints_draw(const gfx_hint *h, int n)
+{
+    int i, ih = hint_icon_h(), line_h = ih + 12, x0 = gfx_L.list_x + HINT_PAD;
+    int avail = gfx_L.list_w - 2 * HINT_PAD, x = 0, row = 0;
+    float hs = hint_scale();
+
+    gfx_panel(gfx_L.list_x, gfx_L.foot_y, gfx_L.list_w, gfx_L.foot_h, gfx_L.foot_h > 2 * line_h ? 22 : gfx_L.foot_h / 2);
+    for (i = 0; i < n; i++) {
+        int w = hint_w(&h[i]), y;
+        if (x > 0 && x + w > avail) {
+            row++;
+            x = 0;
+        }
+        y = gfx_L.foot_y + 5 + row * line_h + (line_h - ih) / 2;
+        draw_icon(h[i].icon, x0 + x, y, ih);
+        gfx_text(x0 + x + hint_icon_w(h[i].icon) + 8, y + ih / 2 + (int)(6 * hs + 0.5f), COL_TXT, hs, h[i].label);
+        x += w + HINT_GAP;
+    }
 }
 
 /* ------------------------------------------------------------ background */

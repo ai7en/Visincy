@@ -58,6 +58,16 @@ void gfx_pill_selected(int x, int y, int w, int h);       /* highlighted list ro
 void gfx_scrollbar(int x, int y, int h, int total, int first, int visible);
 void gfx_progress(int x, int y, int w, int h, float frac);
 
+/* bottom hint bar: button icons + labels, scales with the font, wraps to 2+ rows */
+typedef enum { GH_CROSS, GH_CIRCLE, GH_SQUARE, GH_TRIANGLE, GH_START, GH_SELECT, GH_LR, GH_DPAD_LR } gfx_icon;
+typedef struct {
+    gfx_icon icon;
+    const char *label;
+} gfx_hint;
+int gfx_hints_rows(const gfx_hint *h, int n);   /* rows needed at the current font size */
+void gfx_set_footer_rows(int rows);             /* re-flows the layout (list gets shorter) */
+void gfx_hints_draw(const gfx_hint *h, int n);
+
 /* scene */
 void gfx_background(uint64_t t_ms);
 void gfx_splash(uint64_t t_ms); /* logo + title, t from the start of the splash */
